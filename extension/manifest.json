@@ -1,0 +1,124 @@
+{
+  "manifest_version": 3,
+  "name": "TrueCost \u2014 real cost of owning electronics",
+  "short_name": "TrueCost",
+  "version": "1.1.0",
+  "description": "On Amazon, Flipkart, Croma, Reliance Digital, Vijay Sales and more: see resale value, repair costs, electricity bill and whether a newer model is coming.",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TrueCost"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.amazon.in/*",
+        "https://amazon.in/*",
+        "https://www.flipkart.com/*",
+        "https://flipkart.com/*",
+        "https://www.croma.com/*",
+        "https://croma.com/*",
+        "https://www.reliancedigital.in/*",
+        "https://reliancedigital.in/*",
+        "https://www.vijaysales.com/*",
+        "https://vijaysales.com/*",
+        "https://www.tatacliq.com/*",
+        "https://tatacliq.com/*",
+        "https://www.jiomart.com/*",
+        "https://jiomart.com/*",
+        "https://www.samsung.com/*",
+        "https://samsung.com/*",
+        "https://www.mi.com/*",
+        "https://mi.com/*",
+        "https://www.oneplus.in/*",
+        "https://oneplus.in/*",
+        "https://www.poorvika.com/*",
+        "https://poorvika.com/*",
+        "https://www.sangeethamobiles.com/*",
+        "https://sangeethamobiles.com/*",
+        "https://www.lg.com/*",
+        "https://lg.com/*",
+        "https://www.apple.com/*",
+        "https://apple.com/*",
+        "https://www.dell.com/*",
+        "https://dell.com/*",
+        "https://www.hp.com/*",
+        "https://hp.com/*",
+        "https://www.lenovo.com/*",
+        "https://lenovo.com/*",
+        "https://www.asus.com/*",
+        "https://asus.com/*",
+        "https://www.bajajelectronics.com/*",
+        "https://bajajelectronics.com/*",
+        "https://www.shop.haier.com/*",
+        "https://shop.haier.com/*"
+      ],
+      "js": [
+        "config.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html",
+        "panel.js",
+        "config.js"
+      ],
+      "matches": [
+        "https://www.amazon.in/*",
+        "https://amazon.in/*",
+        "https://www.flipkart.com/*",
+        "https://flipkart.com/*",
+        "https://www.croma.com/*",
+        "https://croma.com/*",
+        "https://www.reliancedigital.in/*",
+        "https://reliancedigital.in/*",
+        "https://www.vijaysales.com/*",
+        "https://vijaysales.com/*",
+        "https://www.tatacliq.com/*",
+        "https://tatacliq.com/*",
+        "https://www.jiomart.com/*",
+        "https://jiomart.com/*",
+        "https://www.samsung.com/*",
+        "https://samsung.com/*",
+        "https://www.mi.com/*",
+        "https://mi.com/*",
+        "https://www.oneplus.in/*",
+        "https://oneplus.in/*",
+        "https://www.poorvika.com/*",
+        "https://poorvika.com/*",
+        "https://www.sangeethamobiles.com/*",
+        "https://sangeethamobiles.com/*",
+        "https://www.lg.com/*",
+        "https://lg.com/*",
+        "https://www.apple.com/*",
+        "https://apple.com/*",
+        "https://www.dell.com/*",
+        "https://dell.com/*",
+        "https://www.hp.com/*",
+        "https://hp.com/*",
+        "https://www.lenovo.com/*",
+        "https://lenovo.com/*",
+        "https://www.asus.com/*",
+        "https://asus.com/*",
+        "https://www.bajajelectronics.com/*",
+        "https://bajajelectronics.com/*",
+        "https://www.shop.haier.com/*",
+        "https://shop.haier.com/*"
+      ]
+    }
+  ],
+  "permissions": [
+    "activeTab"
+  ]
+}

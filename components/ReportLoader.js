@@ -39,13 +39,15 @@ export default function ReportLoader({ params, compact = false }) {
 
   if (state.loading) {
     return (
-      <div className="loading">
-        <div className="spinner" />
-        <div style={{ fontWeight: 600 }}>Researching {params.title || params.q || "this product"}…</div>
-        <div className="muted small">New products take 20–40 seconds the first time; after that they load instantly.</div>
+      <div className="loading" role="status" aria-live="polite">
+        <div className="pulse" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+        <h2>Researching {params.title || params.q || "this product"}</h2>
+        <div className="muted small">New products take 20 to 40 seconds the first time. After that they open instantly.</div>
         <ul className="steps">
           {STEPS.map((s, i) => (
-            <li key={s} className={i < step ? "done" : i === step ? "on" : ""}>{i < step ? "✓" : i === step ? "→" : "·"} {s}</li>
+            <li key={s} className={i < step ? "done" : i === step ? "on" : ""}>
+              <span className="dot" style={{ color: i < step ? "var(--lime)" : i === step ? "var(--text)" : "var(--line)" }} />{s}
+            </li>
           ))}
         </ul>
       </div>
@@ -53,20 +55,22 @@ export default function ReportLoader({ params, compact = false }) {
   }
   const d = state.data;
   if (!d || d.error) {
+    const t = compact ? "_blank" : undefined;
     return (
       <div style={{ padding: "40px 0" }}>
         <div className="err">
-          <b>{d?.error || "Something went wrong."}</b>
-          <div style={{ marginTop: 10 }}><button className="btn small" onClick={() => setAttempt((a) => a + 1)}>Try again</button></div>
-          <div className="small" style={{ marginTop: 8 }}>
-            Demo products: <a href="/report?id=macbook-air-m4" target={compact ? "_blank" : undefined}>MacBook Air M4</a> ·{" "}
-            <a href="/report?id=hp-15-i5" target={compact ? "_blank" : undefined}>HP 15</a> ·{" "}
-            <a href="/report?id=galaxy-s26" target={compact ? "_blank" : undefined}>Galaxy S26</a> ·{" "}
-            <a href="/report?id=lg-fridge-242-3star" target={compact ? "_blank" : undefined}>LG fridge</a>
+          <div style={{ fontWeight: 600, fontSize: 16 }}>{d?.error || "Something went wrong."}</div>
+          {d?.code !== "NOT_PRODUCT" && <div style={{ marginTop: 14 }}><button className="btn small" onClick={() => setAttempt((a) => a + 1)}>Try again</button></div>}
+          <div className="chips" style={{ marginTop: 16 }}>
+            <span className="note" style={{ alignSelf: "center" }}>Or open a checked product:</span>
+            <a className="chip" href="/report?id=macbook-air-m4" target={t}>MacBook Air M4</a>
+            <a className="chip" href="/report?id=hp-15-i5" target={t}>HP 15</a>
+            <a className="chip" href="/report?id=galaxy-s26" target={t}>Galaxy S26</a>
+            <a className="chip" href="/report?id=lg-fridge-242-3star" target={t}>LG fridge</a>
           </div>
         </div>
       </div>
     );
   }
-  return <Report report={d} compact={compact} appBase={typeof window !== "undefined" ? window.location.origin : ""} />;
+  return <Report report={d} compact={compact} params={params} appBase={typeof window !== "undefined" ? window.location.origin : ""} />;
 }

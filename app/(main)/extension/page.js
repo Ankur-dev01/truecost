@@ -2,17 +2,17 @@ import { BRAND } from "../../../lib/brand";
 
 export default function ExtensionPage() {
   return (
-    <main className="container" style={{ padding: "40px 20px 60px", maxWidth: 760 }}>
-      <h1 style={{ fontSize: 30, letterSpacing: "-.02em", marginTop: 0 }}>Get the {BRAND} Chrome extension</h1>
-      <p className="muted">
+    <main className="container" style={{ paddingTop: 56, paddingBottom: 72, maxWidth: 820 }}>
+      <h1 style={{ fontSize: "clamp(32px, 5vw, 52px)", letterSpacing: "-0.045em", lineHeight: 1.05, fontWeight: 650, marginTop: 0 }}>Get the {BRAND} Chrome extension</h1>
+      <p className="muted" style={{ fontSize: 17, maxWidth: "60ch" }}>
         Open any laptop, phone, TV or appliance on <b>Amazon</b>, <b>Flipkart</b>, <b>Croma</b>, <b>Reliance Digital</b>, <b>Vijay Sales</b>, <b>Tata CLiQ</b>, <b>JioMart</b> or brand stores (Samsung, Mi, OnePlus, LG, HP, Dell, Lenovo…) and a “Real cost” button appears.
         Click it and the full report slides in beside the product — no copy-pasting.
       </p>
       <a className="btn" href="/truecost-extension.zip" download>Download extension (.zip)</a>
 
-      <div className="card" style={{ marginTop: 24 }}>
-        <div className="k">Install in 1 minute</div>
-        <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.9 }}>
+      <div className="panel" style={{ marginTop: 32 }}>
+        <div className="panel-head"><h2>Install it in a minute</h2></div>
+        <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 2 }}>
           <li>Download the zip above and <b>unzip</b> it.</li>
           <li>Open <code>chrome://extensions</code> in Chrome and switch on <b>Developer mode</b> (top right).</li>
           <li>Click <b>Load unpacked</b> and select the unzipped <code>truecost-extension</code> folder.</li>

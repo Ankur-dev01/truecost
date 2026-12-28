@@ -1,9 +1,19 @@
+import { keysFor } from "../../../lib/keys";
 import { NextResponse } from "next/server";
 import { findHero, heroById } from "../../../lib/heroes";
 import { generateReport } from "../../../lib/ai";
 import { normalize } from "../../../lib/calc";
 import { queryFromInput } from "../../../lib/query";
 import { fetchPagePrice } from "../../../lib/pagePrice";
+import { anchorCurve } from "../../../lib/market";
+import { isStore, storeName } from "../../../lib/links";
+import { verifiedOffers } from "../../../lib/offers";
+
+function yearsSince(dateStr) {
+  const t = Date.parse(String(dateStr || "").replace(/^(early|mid|late)\s+/i, ""));
+  if (Number.isNaN(t)) { const y = (String(dateStr).match(/(20\d{2})/) || [])[1]; return y ? (Date.now() - Date.parse(`${y}-06-30`)) / 31557600000 : null; }
+  return (Date.now() - t) / 31557600000;
+}
 
 const NOT_PRODUCT = "We couldn't recognise that as an electronics product. Type the full model name (e.g. \"Samsung Galaxy S25 256GB\") or paste a product link from a store.";
 
@@ -40,14 +50,19 @@ async function handle({ q, title, price, url, id }) {
   let linkPage = null;
   const productUrl = fromLink.url || url;
   if (productUrl && !(price && Number(price) > 0)) {
-    linkPage = await fetchPagePrice(productUrl);
+    const hint = String(fromLink.query || "").toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !/^(dp|gp|ref|product|www|https?)$/.test(w));
+    linkPage = await fetchPagePrice(productUrl, hint);
     console.log("link page:", productUrl.slice(0, 80), JSON.stringify(linkPage));
     // Use the page's title only if it is clearly the same product as the link (not a "robot check" page)
-    const slugWords = new Set(String(fromLink.query || "").toLowerCase().split(/\s+/).filter((w) => w.length > 2));
-    const titleOk = linkPage?.title && linkPage.title.length > 8 &&
+    const slugWords = new Set(hint);
+    const titleOk = linkPage?.title && linkPage.title.length > 15 && !/add to your order|added to cart|sign in|robot|captcha/i.test(linkPage.title) &&
       (!slugWords.size || linkPage.title.toLowerCase().split(/\W+/).filter((w) => slugWords.has(w)).length >= 2);
     if (titleOk) query = linkPage.title.slice(0, 300);
-    else if (linkPage) { linkPage.title = ""; if (slugWords.size) linkPage.price = linkPage.price && titleOk ? linkPage.price : 0; }
+    else if (linkPage) {
+      linkPage.title = "";
+      // an ASIN match is the exact product even if its title is short; otherwise don't trust a price from an unrelated page
+      if (slugWords.size && linkPage.method !== "asin-search") linkPage.price = 0;
+    }
     if (linkPage?.price) price = linkPage.price;
   }
   if (!title && !fromLink.url && !looksLikeProduct(query)) return { error: NOT_PRODUCT, code: "NOT_PRODUCT" };
@@ -56,7 +71,11 @@ async function handle({ q, title, price, url, id }) {
   const hero = findHero(`${title || ""} ${fromLink.query || ""} ${q || ""}`);
   if (hero) {
     const r = { ...normalize(hero), mode: "curated", priceSource: { type: "curated", label: "Checked by our team on 29 Nov 2026" } };
-    if (price > 0) { r.price = price; r.priceSource = linkSource || { type: "page", label: "Price on the page you're viewing" }; }
+    if (price > 0) {
+      r.price = price;
+      r.priceSource = linkSource || { type: "page", label: "Price on the page you're viewing" };
+      if (productUrl) r.offers = [{ store: storeName(productUrl), url: productUrl, price, here: true, verified: true }];
+    }
     return r;
   }
 
@@ -65,18 +84,37 @@ async function handle({ q, title, price, url, id }) {
   if (hit && Date.now() - hit.t < 7 * 24 * 3600 * 1000) return hit.r;
 
   try {
-    const { json, sources, engine, warning, prices } = await generateReport({ query, price, url: fromLink.url || url });
+    const { json, sources, engine, warning, prices, market } = await generateReport({ query, price, url: fromLink.url || url });
     const aiPrice = Number(json.price) || 0;
     const c = prices?.consensus;
     // Price priority: 1) the price on the store page the user is looking at, 2) price found on
     // trusted price sites, 3) the AI's number (shown as an estimate).
     let finalPrice = aiPrice, priceSource;
+    // Sanity check a price read from a pasted page: reject it if it's wildly off what stores charge
+    // (that usually means we read an EMI, an accessory or a protection plan by mistake).
+    const MIN = { laptop: 8000, phone: 3000, tablet: 4000, tv: 6000, fridge: 7000, washing_machine: 7000, ac: 15000 };
+    if (linkSource && price) {
+      const tooLow = price < (MIN[json.category] || 0) || (c && c.agreeing >= 2 && price < c.value * 0.4);
+      const tooHigh = c && c.agreeing >= 2 && price > c.value * 2.5;
+      if (tooLow || tooHigh) {
+        console.log(`rejected page price ${price} (category ${json.category}, stores ${c?.value})`);
+        price = 0;
+      }
+    }
+    const PLAN = /warranty plan|protection plan|extended warranty|care pack|gift card|subscription|insurance|recharge|e-mail delivery/i;
+    if (PLAN.test(json.name || "") || PLAN.test(query)) return { error: "That looks like a warranty plan or service, not a device. Open the product itself to see its real cost.", code: "NOT_PRODUCT" };
     if (json.isProduct === false || (json.category === "other" && !price && !c)) {
       return { error: NOT_PRODUCT, code: "NOT_PRODUCT" };
     }
     if (price > 0) {
       finalPrice = price;
       priceSource = linkSource || { type: "page", label: "Price on the page you're viewing" };
+    } else if (productUrl && c && c.agreeing >= 2) {
+      finalPrice = c.value;
+      priceSource = { type: "estimate", label: `We couldn't read the price on the page you pasted, so this is what ${c.agreeing} other stores charge. Open the product with the TrueCost extension for that store's exact price.`, url: c.source.url, site: new URL(c.source.url).hostname.replace(/^www\./, ""), low: c.low, high: c.high };
+    } else if (productUrl) {
+      finalPrice = c?.value || aiPrice;
+      priceSource = { type: "estimate", label: "We couldn't read the price on the page you pasted, so this is an estimate. Open the product with the TrueCost extension for the exact price." };
     } else if (c && c.agreeing >= 2) {
       finalPrice = c.value;
       priceSource = { type: "web", label: `Price ${c.agreeing} store listings agree on today`, url: c.source.url, site: new URL(c.source.url).hostname.replace(/^www\./, ""), low: c.low, high: c.high, confidence: c.confidence };
@@ -89,6 +127,41 @@ async function handle({ q, title, price, url, id }) {
     if (!finalPrice) return { error: "We couldn't find a current price for that product. Try pasting the Amazon/Flipkart link or using the extension on the product page." };
     const r = normalize({ ...json, price: finalPrice, sources: [...(sources || []), ...(json.sources || [])].slice(0, 12) });
     r.priceSource = priceSource;
+
+    // 1) Resale anchored to today's real second-hand prices for this model
+    if (market && market.sellNow && market.sellNow > r.price * 0.95) market.sellNow = null;
+    if (market && market.refurb && market.refurb.value > r.price * 0.95) {
+      market.refurb = null;
+      if (!market.used && !market.buyback) market.sellNow = null; // it was only derived from the refurb price
+    }
+    if (market) {
+      r.market = { used: market.used, buyback: market.buyback, refurb: market.refurb, sellNow: market.sellNow };
+      const age = yearsSince(json.launch?.date);
+      const anchored = anchorCurve(r.resale.pct, { sellNow: market.sellNow, age, price: r.price, launchPrice: json.launch?.launchPrice });
+      if (anchored) {
+        r.resale = {
+          pct: anchored,
+          confidence: (market.used?.n || 0) + (market.buyback?.n || 0) >= 3 ? "high" : "medium",
+          basis: `Anchored to today's second-hand market for this model: a ${age.toFixed(1)}-year-old one sells for about ₹${market.sellNow.toLocaleString("en-IN")}` +
+            `${market.used ? ` (OLX asking ≈ ₹${market.used.value.toLocaleString("en-IN")})` : ""}${market.buyback ? ` (Cashify buyback up to ₹${market.buyback.value.toLocaleString("en-IN")})` : ""}.`,
+        };
+      }
+    }
+
+    // 2) Where to buy it new: only exact product pages, re-read live, cheapest first
+    r.offers = await verifiedOffers({
+      query,
+      altQuery: r.name,
+      pages: prices?.pages || [],
+      here: productUrl && price ? { url: productUrl, price } : null,
+      refPrice: r.price,
+      key: (keysFor("TAVILY_API_KEY")[0]),
+    });
+
+    // 3) A newer generation already on sale?
+    if (json.newerModel?.name && !String(json.newerModel.name).toLowerCase().includes(String(r.name).toLowerCase().slice(0, 12))) {
+      r.newerModel = { name: json.newerModel.name, price: Number(json.newerModel.price) || null, note: json.newerModel.note || "" };
+    }
     if (aiPrice && finalPrice && Math.abs(aiPrice - finalPrice) / finalPrice > 0.2) r.priceNote = `The AI's own estimate (₹${aiPrice.toLocaleString("en-IN")}) didn't match live listings, so we used the verified price.`;
     r.id = "live-" + key.replace(/[^a-z0-9]+/g, "-").slice(0, 60);
     r.mode = "live";

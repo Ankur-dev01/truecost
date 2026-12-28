@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TrueCost \u2014 real cost of owning electronics",
   "short_name": "TrueCost",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "On Amazon, Flipkart, Croma, Reliance Digital, Vijay Sales and more: see resale value, repair costs, electricity bill and whether a newer model is coming.",
   "icons": {
     "16": "icons/16.png",

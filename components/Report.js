@@ -1,19 +1,26 @@
 "use client";
 import { useMemo, useState } from "react";
-import { realCost, inr, confidenceLabel, mid } from "../lib/calc";
+import { realCost, inr, confidenceLabel, resaleValue, normalize } from "../lib/calc";
 import { heroById } from "../lib/heroes";
-import { normalize } from "../lib/calc";
 import { TARIFFS, DEFAULT_STATE } from "../lib/tariffs";
 import ResaleChart from "./ResaleChart";
+import Gauge from "./Gauge";
+import NextSteps from "./NextSteps";
+import { go, repairLinks } from "../lib/links";
 
-const USES = { college: "College / study", coding: "Coding", gaming: "Gaming", editing: "Photo / video editing", family: "Family use" };
+const USES = { college: "College", coding: "Coding", gaming: "Gaming", editing: "Photo and video editing", family: "Family use" };
 
 function Conf({ c }) {
   const l = confidenceLabel(c);
-  return <span className={"badge " + (l === "High" ? "good" : l === "Low" ? "warn" : "gray")}>{l} confidence</span>;
+  const cls = l === "High" ? "lime" : l === "Low" ? "amber" : "";
+  return <span className={"pill " + cls}><span className="dot" />{l} confidence</span>;
 }
 
-export default function Report({ report, compact = false, appBase = "" }) {
+export default function Report({ report: original, compact = false, appBase = "", params = null }) {
+  // The user can correct the price if we couldn't read it from the store page; every number recalculates.
+  const [userPrice, setUserPrice] = useState(null);
+  const [priceDraft, setPriceDraft] = useState("");
+  const report = userPrice ? { ...original, price: userPrice, priceSource: { type: "user", label: "Price you entered from the store page" } } : original;
   const isAppliance = report.kind === "appliance";
   const [years, setYears] = useState(isAppliance ? report.energy?.lifespanYears || 10 : 3);
   const [state, setState] = useState(DEFAULT_STATE);
@@ -22,6 +29,8 @@ export default function Report({ report, compact = false, appBase = "" }) {
   const [use, setUse] = useState(fitKeys[0] || null);
 
   const cost = useMemo(() => realCost(report, { years, tariff: rate }), [report, years, rate]);
+  const gaugeYears = isAppliance ? 5 : Math.min(5, years);
+  const keptPct = report.price ? (resaleValue(report, gaugeYears) / report.price) * 100 : 0;
 
   const alts = (report.alternatives || []).map((a) => {
     const h = a.heroId ? heroById(a.heroId) : null;
@@ -40,225 +49,263 @@ export default function Report({ report, compact = false, appBase = "" }) {
     if (typeof window === "undefined") return "#";
     return `${appBase}/vault?add=${encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(item)))))}`;
   })();
-  const fullLink = report.mode === "curated" ? `${appBase}/report?id=${report.id}` : `${appBase}/report?q=${encodeURIComponent(report.name)}`;
+  // "Open full report" must ask for exactly what the sidebar asked for (same title, price and page), so the numbers match.
+  const fullLink = params && (params.title || params.url)
+    ? `${appBase}/report?${new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString()}`
+    : report.mode === "curated" ? `${appBase}/report?id=${report.id}` : `${appBase}/report?q=${encodeURIComponent(report.name)}`;
+  const ps = report.priceSource;
+  const maxChance = Math.max(0.01, ...report.repairs.map((r) => r.chance3y));
+  const timingStatus = report.timing?.status || "neutral";
 
   return (
     <div className={"report" + (compact ? " compact" : "")}>
       <div className="rhead">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {report.mode === "curated" ? <span className="badge">✓ Verified demo data</span> : <span className="badge live">⚡ Live AI research</span>}
-            <span className="badge gray">{report.category.replace("_", " ")}</span>
-            {report.launch?.date && <span className="badge gray">Launched {report.launch.date}</span>}
+          <div className="chips">
+            {report.mode === "curated" ? <span className="pill lime">Checked by our team</span> : <span className="pill peri">Researched live</span>}
+            <span className="pill" style={{ textTransform: "capitalize" }}>{report.category.replace("_", " ")}</span>
+            {report.launch?.date && <span className="pill">Launched {report.launch.date}</span>}
           </div>
           <h1>{report.name}</h1>
-          <div className="muted small">
-            Price now <b style={{ color: "var(--ink)" }}>{inr(report.price)}</b>
-            {report.launch?.launchPrice ? <> · launch price {inr(report.launch.launchPrice)}</> : null}
+          <div className="pricerow">
+            <span className="now num">{inr(report.price)}</span>
+            {report.launch?.launchPrice ? <span className="muted small">Launched at {inr(report.launch.launchPrice)}</span> : null}
           </div>
-          {report.priceSource && (
-            <div className="note" style={{ marginTop: 3 }}>
-              <span className={"badge " + (report.priceSource.type === "estimate" ? "warn" : "good")} style={{ fontSize: 11, padding: "1px 7px", marginRight: 6 }}>
-                {report.priceSource.type === "estimate" ? "Price not verified" : "✓ Price verified"}
-              </span>
-              {report.priceSource.label}
-              {report.priceSource.url ? <> · <a href={report.priceSource.url} target="_blank" rel="noreferrer">{report.priceSource.site}</a></> : null}
-              {report.priceSource.low && report.priceSource.high && report.priceSource.low !== report.priceSource.high ? <> · range {inr(report.priceSource.low)}–{inr(report.priceSource.high).replace("₹", "")}</> : null}
+          {ps && (
+            <div className="pricesrc">
+              <span className={"pill " + (ps.type === "estimate" ? "amber" : ps.type === "user" ? "peri" : "lime")}><span className="dot" />{ps.type === "estimate" ? "Price not verified" : ps.type === "user" ? "Your price" : "Price verified"}</span>
+              <span>{ps.label}</span>
+              {ps.url ? <a href={ps.url} target="_blank" rel="noreferrer">{ps.site}</a> : null}
+              {ps.low && ps.high && ps.low !== ps.high ? <span>({inr(ps.low)} to {inr(ps.high)})</span> : null}
             </div>
           )}
-          {report.priceNote && <div className="note">{report.priceNote}</div>}
+          {report.priceNote && <div className="note" style={{ marginTop: 6 }}>{report.priceNote}</div>}
+          {(ps?.type === "estimate" || ps?.type === "user") && (
+            <form className="fixprice" onSubmit={(e) => { e.preventDefault(); const n = Number(String(priceDraft).replace(/[^\d]/g, "")); if (n >= 100) setUserPrice(n); }}>
+              <label htmlFor="fixprice">{ps.type === "user" ? "Update the price" : "See a different price on the store page? Enter it and everything recalculates"}</label>
+              <span className="fp-field"><span>₹</span><input id="fixprice" inputMode="numeric" placeholder={String(report.price)} value={priceDraft} onChange={(e) => setPriceDraft(e.target.value)} /></span>
+              <button className="btn small" type="submit">Use this price</button>
+            </form>
+          )}
         </div>
-        {!compact && (
-          <div style={{ display: "flex", gap: 8 }}>
-            <a className="btn secondary small" href={vaultLink}>+ Add to my Vault</a>
-          </div>
-        )}
+        {!compact && <a className="btn ghost small" href={vaultLink}>Add to my Vault</a>}
       </div>
 
-      {report.warning && <div className="alert warn"><span className="ic">⚠️</span><div>{report.warning}</div></div>}
+      {report.warning && <div className="alert warn"><span className="dot" /><div>{report.warning}</div></div>}
 
-      <div className="rgrid">
-        <div className="stack">
-          {/* REAL COST */}
-          <div className="card costcard">
-            <div className="k">
-              <span>Real cost of owning it</span>
-              {!isAppliance ? (
-                <span className="seg">
-                  {[1, 2, 3, 4, 5].map((y) => (
-                    <button key={y} className={y === years ? "on" : ""} onClick={() => setYears(y)}>{y}y</button>
-                  ))}
-                </span>
-              ) : null}
-            </div>
-            <div className="bignum">{inr(cost.perYear)}<span> / year</span></div>
-            <div style={{ fontSize: 14, opacity: 0.9 }}>
-              {isAppliance
-                ? `Over its typical ${cost.years}-year life, including the electricity bill.`
-                : `If you keep it ${years} year${years > 1 ? "s" : ""} and then sell it.`}
-            </div>
-            {isAppliance && (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12, fontSize: 13, alignItems: "center" }}>
-                <span>Your state</span>
-                <select value={state} onChange={(e) => { setState(e.target.value); setRate(TARIFFS[e.target.value]); }}>
-                  {Object.keys(TARIFFS).map((s) => <option key={s}>{s}</option>)}
-                </select>
-                <span>₹/unit</span>
-                <input type="number" step="0.1" value={rate} onChange={(e) => setRate(Number(e.target.value) || 0)} style={{ width: 70 }} />
-              </div>
-            )}
-            <div className="breakdown">
-              <div className="row"><span>Price you pay</span><span>{inr(cost.price)}</span></div>
-              {isAppliance && <div className="row"><span>Electricity ({cost.kwh} units/yr × ₹{rate} × {cost.years} yrs)</span><span>+ {inr(cost.electricity)}</span></div>}
-              <div className="row"><span>Likely repairs (chance × cost)</span><span>+ {inr(cost.repairs)}</span></div>
-              <div className="row"><span>{isAppliance ? "Resale / scrap value at the end" : `Resale value after ${years} yr`}</span><span>− {inr(cost.resale)}</span></div>
-              <div className="row total"><span>Total cost over {cost.years} yrs</span><span>{inr(cost.total)}</span></div>
-            </div>
-          </div>
-
-          {/* TIMING */}
-          <div className={"card timing " + (report.timing?.status || "neutral")}>
-            <div className="k"><span>Wait or buy now?</span><Conf c={report.timing?.confidence} /></div>
-            <h3>{report.timing?.status === "wait" ? "⏳ " : report.timing?.status === "good" ? "✅ " : "ℹ️ "}{report.timing?.headline}</h3>
-            <dl className="kv">
-              {report.timing?.successor && <><dt>Next version</dt><dd>{report.timing.successor}</dd></>}
-              {report.timing?.expected && <><dt>When</dt><dd>{report.timing.expected}</dd></>}
-              {report.timing?.typicalDropPct ? <><dt>Usual price fall</dt><dd>~{report.timing.typicalDropPct}% after the new one launches (≈ {inr((report.price * report.timing.typicalDropPct) / 100)})</dd></> : null}
-            </dl>
-            {report.timing?.detail && <p className="small muted" style={{ margin: 0 }}>{report.timing.detail}</p>}
-          </div>
-
-          {/* PRICE CHECK */}
-          {phOk && (
-            <div className="card">
-              <div className="k"><span>Is the discount real?</span></div>
-              <div className="pricebar">
-                <div className="mark" style={{ left: pos + "%" }} />
-                <div className="mlabel" style={{ left: pos + "%" }}>Now {inr(report.price)}</div>
-                {avgPos !== null && <div className="mark" style={{ left: avgPos + "%", background: "#94a3b8", width: 2 }} />}
-                <div className="end" style={{ left: 0 }}>Lowest {inr(ph.low)}</div>
-                <div className="end" style={{ right: 0 }}>Highest {inr(ph.high)}</div>
-              </div>
-              <p className="small" style={{ margin: 0 }}>{ph.note}</p>
-              {report.mrp ? <p className="note" style={{ margin: "6px 0 0" }}>Listed MRP {inr(report.mrp)} — the price has rarely been near it.</p> : null}
-            </div>
-          )}
-
-          {/* ELECTRICITY */}
-          {isAppliance && (
-            <div className="card">
-              <div className="k"><span>Electricity bill</span>{report.energy?.stars ? <span className="badge gray">{report.energy.stars}★ BEE</span> : null}</div>
-              <div className="grid2" style={{ gap: 10 }}>
-                <div><div className="muted small">Per year</div><div style={{ fontSize: 22, fontWeight: 700 }}>{inr(cost.kwh * rate)}</div></div>
-                <div><div className="muted small">Over {cost.years} years</div><div style={{ fontSize: 22, fontWeight: 700 }}>{inr(cost.electricity)}</div></div>
-              </div>
-              <p className="note" style={{ marginBottom: 0 }}>{cost.kwh} units a year. {report.energy?.kwhSource}</p>
-            </div>
-          )}
-        </div>
-
-        <div className="stack">
-          {/* RESALE */}
-          <div className="card">
-            <div className="k"><span>What you'll get if you sell it</span><Conf c={report.resale?.confidence} /></div>
-            <ResaleChart price={report.price} pct={report.resale.pct} highlight={isAppliance ? 5 : Math.min(5, years)} />
-            <p className="note" style={{ margin: "6px 0 0" }}>{report.resale?.basis}</p>
-          </div>
-
-          {/* REPAIRS */}
-          <div className="card">
-            <div className="k"><span>If something breaks</span></div>
-            <table className="rt">
-              <thead><tr><th>Part</th><th>Service centre</th><th>Local shop</th><th>Chance (3 yrs)</th></tr></thead>
-              <tbody>
-                {report.repairs.map((r, i) => (
-                  <tr key={i}>
-                    <td><b>{r.part}</b>{r.warrantyNote ? <div className="note">{r.warrantyNote}</div> : null}</td>
-                    <td>{r.official ? `${inr(r.official[0])}–${inr(r.official[1]).replace("₹", "")}` : "—"}</td>
-                    <td>{r.local ? `${inr(r.local[0])}–${inr(r.local[1]).replace("₹", "")}` : "—"}</td>
-                    <td>{Math.round(r.chance3y * 100)}%</td>
-                  </tr>
+      <div className="grid">
+        {/* REAL COST */}
+        <section className="panel costpanel span-7">
+          <div className="panel-head">
+            <h2>What it really costs you</h2>
+            {!isAppliance && (
+              <span className="seg" role="group" aria-label="Years you keep it">
+                {[1, 2, 3, 4, 5].map((y) => (
+                  <button key={y} className={y === years ? "on" : ""} onClick={() => setYears(y)} aria-pressed={y === years}>{y} yr</button>
                 ))}
-              </tbody>
-            </table>
+              </span>
+            )}
           </div>
-
-          {/* COMPLAINTS */}
-          {report.complaints?.length > 0 && (
-            <div className="card">
-              <div className="k"><span>What owners keep complaining about</span></div>
-              <ul className="list">
-                {report.complaints.map((c, i) => <li key={i}><b>{c.issue}</b><span className="muted">{c.detail}</span></li>)}
-              </ul>
+          <div className="big num">{inr(cost.perYear)}<small>a year</small></div>
+          <div className="muted">
+            {isAppliance ? `Spread over its usual ${cost.years}-year life, electricity included.` : `If you keep it ${years} year${years > 1 ? "s" : ""}, then sell it.`}
+          </div>
+          {isAppliance && (
+            <div className="statefield">
+              <span>Electricity rate for</span>
+              <select value={state} onChange={(e) => { setState(e.target.value); setRate(TARIFFS[e.target.value]); }} aria-label="Your state">
+                {Object.keys(TARIFFS).map((s) => <option key={s}>{s}</option>)}
+              </select>
+              <input type="number" step="0.1" value={rate} onChange={(e) => setRate(Number(e.target.value) || 0)} style={{ width: 74 }} aria-label="Rupees per unit" />
+              <span>₹ per unit</span>
             </div>
           )}
+          <div className="ledger">
+            <div className="row"><span>You pay</span><span>{inr(cost.price)}</span></div>
+            {isAppliance && <div className="row"><span>Electricity, {cost.kwh} units a year for {cost.years} years</span><span>+ {inr(cost.electricity)}</span></div>}
+            <div className="row"><span>Repairs you'll likely need</span><span>+ {inr(cost.repairs)}</span></div>
+            <div className="row"><span>{isAppliance ? "What you get back at the end" : `What you get back after ${years} year${years > 1 ? "s" : ""}`}</span><span>− {inr(cost.resale)}</span></div>
+            <div className="row total"><span>Total over {cost.years} years</span><span>{inr(cost.total)}</span></div>
+          </div>
+        </section>
 
-          {/* FIT */}
-          {fitKeys.length > 0 && (
-            <div className="card">
-              <div className="k"><span>Does it fit how you'll use it?</span></div>
-              <div className="chips" style={{ justifyContent: "flex-start", marginTop: 0 }}>
-                {fitKeys.map((k) => <button key={k} className={"chip" + (use === k ? " active" : "")} onClick={() => setUse(k)}>{USES[k]}</button>)}
-              </div>
-              {use && report.fit[use] && (
-                <p style={{ margin: "12px 0 0", fontSize: 14 }}>
-                  <b className={report.fit[use].ok ? "cheaper" : "dearer"}>{report.fit[use].ok ? "✓ Good fit. " : "✗ Not a great fit. "}</b>
-                  {report.fit[use].note}
-                </p>
-              )}
+        {/* GAUGE */}
+        <section className="panel span-5">
+          <div className="panel-head"><h2>Money that comes back</h2><Conf c={report.resale?.confidence} /></div>
+          <div className="gaugewrap">
+            <Gauge value={keptPct} />
+            <div className="pct num">{Math.round(keptPct)}%</div>
+            <div className="scale"><span>0%</span><span>100%</span></div>
+            <div className="cap">of the price comes back if you sell it after {gaugeYears} year{gaugeYears > 1 ? "s" : ""}, about <b style={{ color: "var(--text)" }}>{inr(resaleValue(report, gaugeYears))}</b></div>
+          </div>
+        </section>
+
+        {/* TIMING */}
+        <section className={"panel timing span-6 " + timingStatus}>
+          <div className="panel-head">
+            <h2>{timingStatus === "wait" ? "Worth waiting?" : "Is this a good time?"}</h2>
+            <Conf c={report.timing?.confidence} />
+          </div>
+          <h3>{report.timing?.headline}</h3>
+          <dl className="facts">
+            {report.timing?.successor && <><dt>Next version</dt><dd>{report.timing.successor}</dd></>}
+            {report.timing?.expected && <><dt>Expected</dt><dd>{report.timing.expected}</dd></>}
+            {report.timing?.typicalDropPct ? <><dt>Usual price fall</dt><dd className="num">About {report.timing.typicalDropPct}% after the new one arrives, roughly {inr((report.price * report.timing.typicalDropPct) / 100)}</dd></> : null}
+          </dl>
+          {report.timing?.detail && <p className="note" style={{ margin: 0 }}>{report.timing.detail}</p>}
+        </section>
+
+        {/* PRICE CHECK or ELECTRICITY */}
+        {phOk ? (
+          <section className="panel span-6">
+            <div className="panel-head"><h2>Is the discount real?</h2></div>
+            <div className="pricebar">
+              <div className="mark" style={{ left: pos + "%" }} />
+              <div className="mlabel" style={{ left: pos + "%" }}>Today {inr(report.price)}</div>
+              {avgPos !== null && <div className="avg" style={{ left: avgPos + "%" }} title="Usual price" />}
+              <div className="end" style={{ left: 0 }}>Lowest {inr(ph.low)}</div>
+              <div className="end" style={{ right: 0 }}>Highest {inr(ph.high)}</div>
+            </div>
+            <p style={{ margin: 0, fontSize: 14.5 }}>{ph.note}</p>
+            {report.mrp ? <p className="note" style={{ margin: "8px 0 0" }}>Listed MRP is {inr(report.mrp)}, but it has rarely sold near that.</p> : null}
+          </section>
+        ) : isAppliance ? null : (
+          <section className="panel span-6">
+            <div className="panel-head"><h2>What owners keep reporting</h2></div>
+            <Complaints report={report} />
+          </section>
+        )}
+
+        {isAppliance && (
+          <section className="panel span-6">
+            <div className="panel-head"><h2>Electricity bill</h2>{report.energy?.stars ? <span className="pill">{report.energy.stars}-star BEE label</span> : null}</div>
+            <div style={{ display: "flex", gap: 36, flexWrap: "wrap" }}>
+              <div><div className="note">Every year</div><div className="num" style={{ fontSize: 30, fontWeight: 650 }}>{inr(cost.kwh * rate)}</div></div>
+              <div><div className="note">Over {cost.years} years</div><div className="num" style={{ fontSize: 30, fontWeight: 650 }}>{inr(cost.electricity)}</div></div>
+            </div>
+            <p className="note" style={{ marginBottom: 0 }}>{cost.kwh} units a year. {report.energy?.kwhSource}</p>
+          </section>
+        )}
+
+        {/* RESALE CHART */}
+        <section className="panel span-6">
+          <div className="panel-head"><h2>What it's worth each year</h2></div>
+          <ResaleChart price={report.price} pct={report.resale.pct} highlight={gaugeYears} />
+          <p className="note" style={{ margin: "8px 0 0" }}>{report.resale?.basis}</p>
+          {report.market && (report.market.used || report.market.buyback || report.market.refurb) && (
+            <div className="market">
+              {report.market.used && <div><span className="note">Used, on OLX</span><b className="num">{inr(report.market.used.value)}</b></div>}
+              {report.market.buyback && <div><span className="note">Cashify buys at</span><b className="num">up to {inr(report.market.buyback.value)}</b></div>}
+              {report.market.refurb && <div><span className="note">Refurbished from</span><b className="num">{inr(report.market.refurb.value)}</b></div>}
             </div>
           )}
+        </section>
 
-          {/* ALTERNATIVES */}
-          {alts.length > 0 && (
-            <div className="card">
-              <div className="k"><span>Same budget, compared by real cost</span></div>
-              {alts.map((a, i) => {
-                const diff = a.perYear !== undefined ? a.perYear - cost.perYear : null;
-                return (
-                  <div className="alt" key={i}>
-                    <div style={{ minWidth: 0 }}>
-                      {a.heroId && heroById(a.heroId)?.match ? <a href={`${appBase}/report?id=${a.heroId}`} target={compact ? "_blank" : undefined}><b>{a.name}</b></a> : <b>{a.name}</b>}
-                      <div className="note">{inr(a.price)} to buy · {a.note}</div>
-                    </div>
-                    <div className="per">
-                      {a.perYear !== undefined ? (
-                        <>
-                          {inr(a.perYear)}<span className="note">/yr</span>
-                          <div className={"note " + (diff > 0 ? "dearer" : "cheaper")} style={{ fontWeight: 600 }}>
-                            {diff > 0 ? `${inr(diff)}/yr more` : `${inr(-diff)}/yr less`}
-                          </div>
-                        </>
-                      ) : <span className="note">price only</span>}
-                    </div>
+        {/* REPAIRS */}
+        <section className="panel span-6">
+          <div className="panel-head"><h2>If something breaks</h2></div>
+          <table className="rt">
+            <thead><tr><th>Part</th><th>Service centre</th><th>Local shop</th><th>Chance</th></tr></thead>
+            <tbody>
+              {report.repairs.map((r, i) => (
+                <tr key={i}>
+                  <td><b>{r.part}</b>{r.warrantyNote ? <div className="note">{r.warrantyNote}</div> : null}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.official ? `${inr(r.official[0])}–${inr(r.official[1]).slice(1)}` : "Not listed"}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.local ? `${inr(r.local[0])}–${inr(r.local[1]).slice(1)}` : "Not listed"}</td>
+                  <td><span className="chance"><i style={{ width: Math.max(6, (r.chance3y / maxChance) * 44) }} />{Math.round(r.chance3y * 100)}%</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="ns-links" style={{ marginTop: 16 }}>
+            {repairLinks(report.brand, report.category).map((r, i) => (
+              <a key={r.url} className={"btn small" + (i ? " ghost" : "")} href={`${appBase}${go(r.url, i === 2 || /warranty/i.test(r.label) ? "protect" : "repair", r.partner)}`} target="_blank" rel="noreferrer sponsored">{r.label}</a>
+            ))}
+          </div>
+        </section>
+
+        {(phOk || isAppliance) && report.complaints?.length > 0 && (
+          <section className="panel span-6">
+            <div className="panel-head"><h2>What owners keep reporting</h2></div>
+            <Complaints report={report} />
+          </section>
+        )}
+
+        {/* FIT */}
+        {fitKeys.length > 0 && (
+          <section className="panel span-6">
+            <div className="panel-head"><h2>Does it suit how you'll use it?</h2></div>
+            <div className="chips">
+              {fitKeys.map((k) => <button key={k} className={"chip" + (use === k ? " active" : "")} onClick={() => setUse(k)} aria-pressed={use === k}>{USES[k]}</button>)}
+            </div>
+            {use && report.fit[use] && (
+              <p style={{ margin: "16px 0 0", fontSize: 15 }}>
+                <b className={report.fit[use].ok ? "cheaper" : "dearer"}>{report.fit[use].ok ? "Good fit. " : "Not a great fit. "}</b>
+                {report.fit[use].note}
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* ALTERNATIVES */}
+        {alts.length > 0 && (
+          <section className="panel span-12">
+            <div className="panel-head"><h2>Same budget, compared by real cost</h2></div>
+            {alts.map((a, i) => {
+              const diff = a.perYear !== undefined ? a.perYear - cost.perYear : null;
+              return (
+                <div className="alt" key={i}>
+                  <div style={{ minWidth: 0 }}>
+                    {a.heroId && heroById(a.heroId)?.match ? <a href={`${appBase}/report?id=${a.heroId}`} target={compact ? "_blank" : undefined}><b>{a.name}</b></a> : <b>{a.name}</b>}
+                    <div className="note">{inr(a.price)} to buy. {a.note}</div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+                  <div className="per num">
+                    {a.perYear !== undefined ? (
+                      <>
+                        {inr(a.perYear)}<span className="note"> a year</span>
+                        <div className={"delta " + (diff > 0 ? "dearer" : "cheaper")}>{diff > 0 ? `${inr(diff)} more a year` : `${inr(-diff)} less a year`}</div>
+                      </>
+                    ) : <span className="note">Price only</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
 
-      {/* SOURCES */}
-      <div className="card" style={{ marginTop: 16 }}>
-        <div className="k"><span>Where these numbers come from</span>{report.engine ? <span className="badge gray">{report.engine}</span> : null}</div>
-        {report.sources?.length ? (
-          <ul className="list">
-            {report.sources.slice(0, compact ? 4 : 10).map((s, i) => <li key={i}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}
-          </ul>
-        ) : <p className="note">No web sources were returned for this report — treat it as a rough estimate.</p>}
-        <p className="note" style={{ marginBottom: 0 }}>
-          We never tell you to buy or not buy, and no brand pays to appear here. Money maths (real cost, electricity, expected repairs) is
-          calculated with fixed formulas; repair "chance × cost" uses local-shop prices. Ranges are estimates — check before you decide.
-        </p>
+        {/* ACTIONS: after the analysis, not before it */}
+        <div className="span-12"><NextSteps report={report} appBase={appBase} resaleAtYears={resaleValue(report, 1)} /></div>
+
+        {/* SOURCES */}
+        <section className="panel span-12">
+          <div className="panel-head"><h2>Where these numbers come from</h2>{report.engine ? <span className="pill">{report.engine}</span> : null}</div>
+          {report.sources?.length ? (
+            <ul className="sources">
+              {report.sources.slice(0, compact ? 4 : 12).map((s, i) => <li key={i}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}
+            </ul>
+          ) : <p className="note">No web sources came back for this report, so treat it as a rough estimate.</p>}
+          <p className="note" style={{ marginBottom: 0, marginTop: 14, maxWidth: "80ch" }}>
+            We never tell you to buy or not, and no brand pays to appear here. Real cost, electricity and likely repairs are worked out with fixed
+            formulas; repair estimates use local-shop prices. Ranges are estimates, so check before you decide.
+          </p>
+        </section>
       </div>
 
       {compact && (
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+        <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
           <a className="btn small" href={fullLink} target="_blank" rel="noreferrer">Open full report</a>
-          <a className="btn secondary small" href={vaultLink} target="_blank" rel="noreferrer">+ Add to my Vault</a>
+          <a className="btn ghost small" href={vaultLink} target="_blank" rel="noreferrer">Add to my Vault</a>
         </div>
       )}
     </div>
+  );
+}
+
+function Complaints({ report }) {
+  if (!report.complaints?.length) return <p className="note" style={{ margin: 0 }}>No repeated owner complaints found.</p>;
+  return (
+    <ul className="list">
+      {report.complaints.map((c, i) => <li key={i}><b>{c.issue}</b><span className="muted">{c.detail}</span></li>)}
+    </ul>
   );
 }

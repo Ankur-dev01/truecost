@@ -9,12 +9,12 @@ export default function SearchBox() {
     window.location.href = `/report?q=${encodeURIComponent(v.trim())}`;
   };
   return (
-    <form className="search" onSubmit={go}>
+    <form className="search" onSubmit={go} role="search">
       <input
         value={v}
         onChange={(e) => setV(e.target.value)}
-        placeholder="Paste an Amazon / Flipkart link, or type a product name"
-        aria-label="Product link or name"
+        placeholder="Paste a store link, or type a model like Galaxy S25 256GB"
+        aria-label="Product link or model name"
       />
       <button className="btn" type="submit">Show real cost</button>
     </form>

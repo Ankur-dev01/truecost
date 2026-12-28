@@ -50,25 +50,29 @@
     };
   }
 
-  // 3) Visible page: the main heading and the first big "₹12,345" that isn't the MRP or an EMI
+  // 3) Visible page: the main heading, and the BIGGEST "₹12,345" on screen that isn't crossed out,
+  //    an MRP or an EMI. The selling price is always the largest price text, which also makes it
+  //    follow the variant the user has selected (e.g. 2 TB instead of 256 GB on Flipkart).
   function fromVisible() {
     const h1 = document.querySelector("h1");
     const title = h1 ? clean(h1.textContent) : "";
-    let price = 0;
-    const els = Array.from(document.querySelectorAll("span, div, p, strong, b")).slice(0, 6000);
+    let best = null;
+    const els = Array.from(document.querySelectorAll("span, div, p, strong, b, ins, bdi")).slice(0, 8000);
     for (const el of els) {
       if (el.children.length > 1) continue;
       const t = clean(el.textContent);
       if (!/^₹\s?[\d,]{3,}(\.\d{1,2})?$/.test(t)) continue;
-      const ctx = clean((el.parentElement && el.parentElement.textContent) || "").toLowerCase();
-      const style = getComputedStyle(el);
-      if (/mrp|emi|\/mo|per month/.test(ctx) && ctx.length < 60) continue;
-      if (style.textDecorationLine && style.textDecorationLine.includes("line-through")) continue;
       if (el.offsetParent === null) continue;
-      price = priceFrom(t);
-      break;
+      const style = getComputedStyle(el);
+      if ((style.textDecorationLine || "").includes("line-through")) continue;
+      const ctx = clean((el.parentElement && el.parentElement.textContent) || "").toLowerCase();
+      if (/mrp|emi|\/mo|per month|protect|fee/.test(ctx) && ctx.length < 80) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.top + window.scrollY > 2200) continue; // product header area only
+      const size = parseFloat(style.fontSize) || 0;
+      if (!best || size > best.size + 0.5) best = { size, price: priceFrom(t) };
     }
-    return { title, price };
+    return { title, price: best ? best.price : 0 };
   }
 
   function readProduct() {
@@ -82,15 +86,12 @@
         text("#priceblock_dealprice") || text("#priceblock_ourprice") ||
         text(".a-price-whole")
       );
+      return { title: title.slice(0, 250), price };
     }
-    const ld = fromJsonLd(), meta = fromMeta();
-    if (!title) title = ld.title || (isFlipkart ? text("h1 span") || text("h1") : "") || meta.title;
-    if (!price) price = ld.price || meta.price;
-    if (!title || !price) {
-      const v = fromVisible();
-      title = title || v.title;
-      price = price || v.price;
-    }
+    const ld = fromJsonLd(), meta = fromMeta(), v = fromVisible();
+    // The page heading names the selected variant; structured data often describes only the default one.
+    title = (v.title && v.title.length > 10 ? v.title : "") || ld.title || meta.title;
+    price = v.price || ld.price || meta.price;
     return { title: title.slice(0, 250), price };
   }
 
@@ -109,8 +110,12 @@
   function openPanel() {
     const { title, price } = readProduct();
     if (!title) { alert("TrueCost couldn't read this product's name. Try reloading the page."); return; }
+    // keep the variant id (Flipkart "pid") in the page link so we look at the same variant
+    const u = new URL(location.href);
+    const pid = u.searchParams.get("pid");
+    const pageUrl = u.origin + u.pathname + (pid ? "?pid=" + pid : "");
     const src = chrome.runtime.getURL("panel.html") +
-      "?title=" + encodeURIComponent(title) + "&price=" + (price || "") + "&url=" + encodeURIComponent(location.href.split("?")[0]);
+      "?title=" + encodeURIComponent(title) + "&price=" + (price || "") + "&url=" + encodeURIComponent(pageUrl);
     if (!panel) {
       panel = document.createElement("div");
       panel.id = "truecost-panel";
